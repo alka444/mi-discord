@@ -6,6 +6,7 @@ const path = require('path');
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const dns = require('dns').promises;
 
 const app = express();
 const server = http.createServer(app);
@@ -23,6 +24,7 @@ mongoose.connect(process.env.MONGO_URI)
 
 // 2. Modelos de la base de datos
 const usuarioSchema = new mongoose.Schema({
+  email: { type: String, unique: true, sparse: true, lowercase: true, trim: true },
   username: { type: String, required: true, unique: true, trim: true },
   password: { type: String, required: true },
   avatar: { type: String, default: '' },
@@ -37,6 +39,25 @@ const mensajeSchema = new mongoose.Schema({
 
 const Usuario = mongoose.model('Usuario', usuarioSchema);
 const Mensaje = mongoose.model('Mensaje', mensajeSchema);
+
+// Función para verificar formato y comprobar que el dominio de correo exista realmente
+async function validarCorreoReal(email) {
+  if (typeof email !== 'string') return false;
+  const limpio = email.trim().toLowerCase();
+
+  // Verificar estructura básica: texto@dominio.extension
+  const formatoValido = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(limpio);
+  if (!formatoValido) return false;
+
+  // Verificar en internet si el dominio tiene servidores de correo (MX) activos
+  const dominio = limpio.split('@')[1];
+  try {
+    const registrosMx = await dns.resolveMx(dominio);
+    return Array.isArray(registrosMx) && registrosMx.length > 0;
+  } catch (err) {
+    return false;
+  }
+}
 
 // Middleware para verificar el token en rutas HTTP
 function verificarToken(req, res, next) {
@@ -53,19 +74,44 @@ function verificarToken(req, res, next) {
   }
 }
 
-// 3. Ruta para CREAR CUENTA
+// 3. Ruta para CREAR CUENTA (Correo + Usuario + Contraseña)
 app.post('/api/register', async (req, res) => {
   try {
-    const { username, password } = req.body;
+    const { email, username, password } = req.body;
 
-    if (!username || !password || username.trim().length < 3 || password.length < 4) {
+    if (!email || !username || !password) {
+      return res.status(400).json({ error: 'Completa todos los campos.' });
+    }
+
+    const emailLimpio = email.trim().toLowerCase();
+    const usernameLimpio = username.trim();
+
+    if (usernameLimpio.length < 3 || password.length < 4) {
       return res.status(400).json({ error: 'El usuario debe tener al menos 3 letras y la contraseña 4 caracteres.' });
+    }
+
+    // Comprobar que el correo tenga formato válido y su dominio exista
+    const correoValido = await validarCorreoReal(emailLimpio);
+    if (!correoValido) {
+      return res.status(400).json({ error: 'Ingresa un correo electrónico válido y real.' });
+    }
+
+    // Comprobar si el correo o el nombre de usuario ya están registrados
+    const correoExistente = await Usuario.findOne({ email: emailLimpio });
+    if (correoExistente) {
+      return res.status(400).json({ error: 'Ese correo electrónico ya está registrado.' });
+    }
+
+    const usuarioExistente = await Usuario.findOne({ username: usernameLimpio });
+    if (usuarioExistente) {
+      return res.status(400).json({ error: 'Ese nombre de usuario ya está ocupado.' });
     }
 
     const passwordEncriptada = await bcrypt.hash(password, 10);
 
     const nuevoUsuario = new Usuario({
-      username: username.trim(),
+      email: emailLimpio,
+      username: usernameLimpio,
       password: passwordEncriptada
     });
 
@@ -80,26 +126,29 @@ app.post('/api/register', async (req, res) => {
       bio: nuevoUsuario.bio
     });
   } catch (error) {
-    if (error.code === 11000) {
-      return res.status(400).json({ error: 'Ese nombre de usuario ya está ocupado.' });
-    }
     res.status(500).json({ error: 'Error al crear la cuenta.' });
   }
 });
 
-// 4. Ruta para INICIAR SESIÓN
+// 4. Ruta para INICIAR SESIÓN (Correo + Contraseña)
 app.post('/api/login', async (req, res) => {
   try {
-    const { username, password } = req.body;
+    const { email, password } = req.body;
 
-    const usuario = await Usuario.findOne({ username: username.trim() });
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Ingresa tu correo y contraseña.' });
+    }
+
+    const emailLimpio = email.trim().toLowerCase();
+    const usuario = await Usuario.findOne({ email: emailLimpio });
+
     if (!usuario) {
-      return res.status(400).json({ error: 'Usuario o contraseña incorrectos.' });
+      return res.status(400).json({ error: 'Correo o contraseña incorrectos.' });
     }
 
     const esValida = await bcrypt.compare(password, usuario.password);
     if (!esValida) {
-      return res.status(400).json({ error: 'Usuario o contraseña incorrectos.' });
+      return res.status(400).json({ error: 'Correo o contraseña incorrectos.' });
     }
 
     const token = jwt.sign({ username: usuario.username }, JWT_SECRET, { expiresIn: '7d' });
@@ -120,7 +169,6 @@ app.put('/api/profile', verificarToken, async (req, res) => {
   try {
     const { avatar, bio } = req.body;
 
-    // Validar que el avatar sea vacío o una imagen base64 válida y ligera
     if (avatar !== undefined && avatar !== '') {
       const esImagenValida = typeof avatar === 'string' &&
         (avatar.startsWith('data:image/jpeg;base64,') || avatar.startsWith('data:image/png;base64,')) &&
@@ -144,7 +192,6 @@ app.put('/api/profile', verificarToken, async (req, res) => {
       { new: true }
     );
 
-    // Avisar a todos los conectados si cambió su avatar para actualizar el chat en vivo
     io.emit('perfil actualizado', {
       username: usuarioActualizado.username,
       avatar: usuarioActualizado.avatar
@@ -199,7 +246,6 @@ io.on('connection', async (socket) => {
     const historial = await Mensaje.find().sort({ fecha: 1 }).limit(50).lean();
     const usuarios = await Usuario.find({}, 'username avatar').lean();
 
-    // Crear un mapa rápido de { nombreUsuario: avatar }
     const mapaAvatares = {};
     usuarios.forEach((u) => {
       mapaAvatares[u.username] = u.avatar || '';

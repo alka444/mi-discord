@@ -8,6 +8,8 @@ const appContainer = document.getElementById('app-container');
 const authForm = document.getElementById('auth-form');
 const authTitle = document.getElementById('auth-title');
 const authSubtitle = document.getElementById('auth-subtitle');
+const authEmail = document.getElementById('auth-email');
+const usernameGroup = document.getElementById('username-group');
 const authUsername = document.getElementById('auth-username');
 const authPassword = document.getElementById('auth-password');
 const authError = document.getElementById('auth-error');
@@ -40,7 +42,6 @@ const viewProfileUsername = document.getElementById('view-profile-username');
 const viewProfileBio = document.getElementById('view-profile-bio');
 const closeViewProfileBtn = document.getElementById('close-view-profile');
 
-// Generar un avatar con inicial y color único si el usuario no tiene foto
 function obtenerUrlAvatar(avatar, username) {
   if (avatar && avatar.startsWith('data:image/')) {
     return avatar;
@@ -57,7 +58,6 @@ function obtenerUrlAvatar(avatar, username) {
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }
 
-// Recortar y comprimir la foto seleccionada a 128x128 px
 function procesarImagen(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -85,7 +85,7 @@ function procesarImagen(file) {
   });
 }
 
-// Alternar entre Iniciar Sesión y Registrarse
+// Alternar entre Iniciar Sesión (solo correo y clave) y Registrarse (correo, usuario y clave)
 authSwitchLink.addEventListener('click', (e) => {
   e.preventDefault();
   modoRegistro = !modoRegistro;
@@ -93,13 +93,17 @@ authSwitchLink.addEventListener('click', (e) => {
 
   if (modoRegistro) {
     authTitle.textContent = 'Crear una cuenta';
-    authSubtitle.textContent = 'Elige un nombre de usuario y contraseña';
+    authSubtitle.textContent = 'Regístrate con tu correo electrónico';
+    usernameGroup.classList.remove('hidden');
+    authUsername.required = true;
     authSubmitBtn.textContent = 'Registrarse';
     authSwitchText.textContent = '¿Ya tienes una cuenta?';
     authSwitchLink.textContent = 'Iniciar sesión';
   } else {
     authTitle.textContent = '¡Te damos la bienvenida de nuevo!';
-    authSubtitle.textContent = 'Inicia sesión para entrar al chat';
+    authSubtitle.textContent = 'Inicia sesión con tu correo para entrar al chat';
+    usernameGroup.classList.add('hidden');
+    authUsername.required = false;
     authSubmitBtn.textContent = 'Iniciar sesión';
     authSwitchText.textContent = '¿Necesitas una cuenta?';
     authSwitchLink.textContent = 'Registrarse';
@@ -112,15 +116,15 @@ authForm.addEventListener('submit', async (e) => {
   authError.textContent = '';
 
   const ruta = modoRegistro ? '/api/register' : '/api/login';
+  const payload = modoRegistro
+    ? { email: authEmail.value, username: authUsername.value, password: authPassword.value }
+    : { email: authEmail.value, password: authPassword.value };
 
   try {
     const respuesta = await fetch(ruta, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username: authUsername.value,
-        password: authPassword.value
-      })
+      body: JSON.stringify(payload)
     });
 
     const datos = await respuesta.json();
@@ -140,7 +144,6 @@ authForm.addEventListener('submit', async (e) => {
   }
 });
 
-// Abrir modal para ver perfil de otro usuario
 async function abrirPerfilDeUsuario(username) {
   const token = localStorage.getItem('token');
   if (!token) return;
@@ -169,7 +172,6 @@ viewProfileModal.addEventListener('click', (e) => {
   if (e.target === viewProfileModal) viewProfileModal.classList.add('hidden');
 });
 
-// Dibujar mensaje en pantalla con foto de perfil
 function agregarMensajeEnPantalla(data) {
   const item = document.createElement('li');
   item.dataset.username = data.user;
@@ -202,7 +204,6 @@ function agregarMensajeEnPantalla(data) {
   messagesList.scrollTop = messagesList.scrollHeight;
 }
 
-// Conectar Socket.io y mostrar la interfaz del chat
 function iniciarChat(token, username) {
   authContainer.classList.add('hidden');
   appContainer.classList.remove('hidden');
@@ -224,7 +225,6 @@ function iniciarChat(token, username) {
     agregarMensajeEnPantalla(data);
   });
 
-  // Actualizar avatares en pantalla en tiempo real cuando alguien edita su foto
   socket.on('perfil actualizado', ({ username: userEditado, avatar }) => {
     const nuevaUrl = obtenerUrlAvatar(avatar, userEditado);
     document.querySelectorAll(`#messages li[data-username="${CSS.escape(userEditado)}"] .message-avatar`)
@@ -238,7 +238,6 @@ function iniciarChat(token, username) {
   });
 }
 
-// Abrir modal de Editar Mi Perfil
 openEditProfileBtn.addEventListener('click', () => {
   const username = localStorage.getItem('username');
   const avatar = localStorage.getItem('avatar') || '';
@@ -260,7 +259,6 @@ editProfileModal.addEventListener('click', (e) => {
   if (e.target === editProfileModal) editProfileModal.classList.add('hidden');
 });
 
-// Previsualizar imagen seleccionada
 avatarFileInput.addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -273,7 +271,6 @@ avatarFileInput.addEventListener('change', async (e) => {
   }
 });
 
-// Guardar cambios de perfil en el servidor
 editProfileForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   editProfileError.textContent = '';
@@ -309,7 +306,6 @@ editProfileForm.addEventListener('submit', async (e) => {
   }
 });
 
-// Enviar mensaje al servidor
 form.addEventListener('submit', (e) => {
   e.preventDefault();
   if (messageInput.value && socket) {
@@ -320,7 +316,6 @@ form.addEventListener('submit', (e) => {
   }
 });
 
-// Cerrar sesión
 function cerrarSesion() {
   localStorage.removeItem('token');
   localStorage.removeItem('username');
@@ -331,6 +326,7 @@ function cerrarSesion() {
     socket = null;
   }
   messagesList.innerHTML = '';
+  authEmail.value = '';
   authUsername.value = '';
   authPassword.value = '';
   appContainer.classList.add('hidden');
@@ -339,7 +335,6 @@ function cerrarSesion() {
 
 logoutBtn.addEventListener('click', cerrarSesion);
 
-// Comprobar sesión guardada al cargar
 const tokenGuardado = localStorage.getItem('token');
 const usuarioGuardado = localStorage.getItem('username');
 

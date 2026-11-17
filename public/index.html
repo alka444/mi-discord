@@ -10,11 +10,16 @@
   <div id="auth-container" class="auth-container">
     <div class="auth-box">
       <h2 id="auth-title">¡Te damos la bienvenida de nuevo!</h2>
-      <p id="auth-subtitle">Inicia sesión para entrar al chat</p>
+      <p id="auth-subtitle">Inicia sesión con tu correo para entrar al chat</p>
       
       <form id="auth-form">
-        <label>NOMBRE DE USUARIO</label>
-        <input id="auth-username" type="text" required autocomplete="username" />
+        <label>CORREO ELECTRÓNICO</label>
+        <input id="auth-email" type="email" placeholder="ejemplo@correo.com" required autocomplete="email" />
+
+        <div id="username-group" class="hidden" style="display: flex; flex-direction: column;">
+          <label>NOMBRE DE USUARIO (APODO EN EL CHAT)</label>
+          <input id="auth-username" type="text" autocomplete="username" />
+        </div>
 
         <label>CONTRASEÑA</label>
         <input id="auth-password" type="password" required autocomplete="current-password" />
