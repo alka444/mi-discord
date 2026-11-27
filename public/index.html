@@ -60,7 +60,13 @@
       <header class="chat-header"># general</header>
       <ul id="messages"></ul>
       <form id="chat-form">
-        <input id="message-input" type="text" placeholder="Enviar mensaje a #general" autocomplete="off" required />
+        <div id="image-preview" class="image-preview hidden">
+          <img id="image-preview-img" src="" alt="Vista previa" />
+          <button id="cancel-image-btn" type="button" aria-label="Cancelar imagen">×</button>
+        </div>
+        <input id="image-file-input" type="file" accept="image/jpeg,image/png,image/webp" class="hidden" />
+        <label for="image-file-input" class="image-upload-btn" title="Enviar una imagen">+</label>
+        <input id="message-input" type="text" placeholder="Enviar mensaje a #general" autocomplete="off" />
         <button type="submit">Enviar</button>
       </form>
     </main>

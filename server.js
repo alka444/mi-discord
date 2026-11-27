@@ -10,7 +10,9 @@ const dns = require('dns').promises;
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server);
+const io = new Server(server, {
+  maxHttpBufferSize: 900 * 1024
+});
 
 const JWT_SECRET = process.env.JWT_SECRET || 'clave_respaldo_cambiar_en_env';
 
@@ -34,6 +36,7 @@ const usuarioSchema = new mongoose.Schema({
 const mensajeSchema = new mongoose.Schema({
   user: String,
   text: String,
+  image: { type: String, default: '' },
   fecha: { type: Date, default: Date.now }
 });
 
@@ -263,9 +266,21 @@ io.on('connection', async (socket) => {
 
   socket.on('chat message', async (data) => {
     try {
+      const text = typeof data?.text === 'string' ? data.text.trim().slice(0, 2000) : '';
+      const image = typeof data?.image === 'string' ? data.image : '';
+      const esImagenValida = image === '' ||
+        (/^data:image\/(jpeg|png|webp);base64,/i.test(image) && image.length < 700000);
+
+      if (!text && !image) return;
+      if (!esImagenValida) {
+        socket.emit('chat error', { error: 'Formato de imagen no válido o demasiado pesado.' });
+        return;
+      }
+
       const nuevoMensaje = new Mensaje({
         user: socket.username,
-        text: data.text
+        text,
+        image
       });
       await nuevoMensaje.save();
 
@@ -274,7 +289,8 @@ io.on('connection', async (socket) => {
       io.emit('chat message', {
         user: socket.username,
         avatar: usuarioActual ? usuarioActual.avatar : '',
-        text: data.text
+        text,
+        image
       });
     } catch (error) {
       console.error('Error al guardar mensaje:', error);

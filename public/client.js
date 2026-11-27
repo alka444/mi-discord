@@ -24,6 +24,11 @@ const logoutBtn = document.getElementById('logout-btn');
 const form = document.getElementById('chat-form');
 const messageInput = document.getElementById('message-input');
 const messagesList = document.getElementById('messages');
+const imageFileInput = document.getElementById('image-file-input');
+const imagePreview = document.getElementById('image-preview');
+const imagePreviewImg = document.getElementById('image-preview-img');
+const cancelImageBtn = document.getElementById('cancel-image-btn');
+let imagenChatBase64 = '';
 
 // Elementos del modal de Editar Perfil
 const openEditProfileBtn = document.getElementById('open-edit-profile');
@@ -81,6 +86,49 @@ function procesarImagen(file) {
       img.src = e.target.result;
     };
     reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function procesarImagenChat(file) {
+  return new Promise((resolve, reject) => {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      reject(new Error('Tipo de imagen no válido.'));
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      reject(new Error('La imagen supera el límite de 8 MB.'));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 1200;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        let resultado = canvas.toDataURL('image/jpeg', 0.82);
+        if (resultado.length >= 700000) {
+          resultado = canvas.toDataURL('image/jpeg', 0.68);
+        }
+        if (resultado.length >= 700000) {
+          reject(new Error('No se pudo comprimir la imagen lo suficiente.'));
+          return;
+        }
+        resolve(resultado);
+      };
+      img.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+      img.src = e.target.result;
+    };
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
     reader.readAsDataURL(file);
   });
 }
@@ -192,10 +240,19 @@ function agregarMensajeEnPantalla(data) {
 
   const texto = document.createElement('span');
   texto.className = 'message-text';
-  texto.textContent = data.text;
+  texto.textContent = data.text || '';
 
   contentDiv.appendChild(autor);
-  contentDiv.appendChild(texto);
+  if (data.text) contentDiv.appendChild(texto);
+
+  if (data.image) {
+    const imagen = document.createElement('img');
+    imagen.className = 'message-image';
+    imagen.src = data.image;
+    imagen.alt = `Imagen enviada por ${data.user}`;
+    imagen.addEventListener('click', () => window.open(data.image, '_blank', 'noopener,noreferrer'));
+    contentDiv.appendChild(imagen);
+  }
 
   item.appendChild(avatarImg);
   item.appendChild(contentDiv);
@@ -231,6 +288,10 @@ function iniciarChat(token, username) {
       .forEach((img) => {
         img.src = nuevaUrl;
       });
+  });
+
+  socket.on('chat error', ({ error }) => {
+    alert(error);
   });
 
   socket.on('connect_error', () => {
@@ -271,6 +332,29 @@ avatarFileInput.addEventListener('change', async (e) => {
   }
 });
 
+imageFileInput.addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  try {
+    imagenChatBase64 = await procesarImagenChat(file);
+    imagePreviewImg.src = imagenChatBase64;
+    imagePreview.classList.remove('hidden');
+  } catch (err) {
+    imagenChatBase64 = '';
+    imagePreview.classList.add('hidden');
+    imageFileInput.value = '';
+    alert(err.message);
+  }
+});
+
+cancelImageBtn.addEventListener('click', () => {
+  imagenChatBase64 = '';
+  imagePreviewImg.src = '';
+  imagePreview.classList.add('hidden');
+  imageFileInput.value = '';
+});
+
 editProfileForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   editProfileError.textContent = '';
@@ -308,11 +392,16 @@ editProfileForm.addEventListener('submit', async (e) => {
 
 form.addEventListener('submit', (e) => {
   e.preventDefault();
-  if (messageInput.value && socket) {
+  if ((messageInput.value.trim() || imagenChatBase64) && socket) {
     socket.emit('chat message', {
-      text: messageInput.value
+      text: messageInput.value,
+      image: imagenChatBase64
     });
     messageInput.value = '';
+    imagenChatBase64 = '';
+    imagePreviewImg.src = '';
+    imagePreview.classList.add('hidden');
+    imageFileInput.value = '';
   }
 });
 
