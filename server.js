@@ -1,3 +1,4 @@
+require('node:dns/promises').setServers(['8.8.8.8', '1.1.1.1']);
 require('dotenv').config();
 const express = require('express');
 const http = require('http');
@@ -33,15 +34,115 @@ const usuarioSchema = new mongoose.Schema({
   bio: { type: String, default: '¡Hola! Soy nuevo en Mini Discord.', maxlength: 160 }
 });
 
+
 const mensajeSchema = new mongoose.Schema({
   user: String,
+  usuarioId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Usuario',
+    default: null
+  },
+  canalId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Canal',
+    default: null
+  },
   text: String,
   image: { type: String, default: '' },
   fecha: { type: Date, default: Date.now }
 });
 
+// Modelo de servidores
+const servidorSchema = new mongoose.Schema({
+  nombre: {
+    type: String,
+    required: true,
+    trim: true,
+    minlength: 2,
+    maxlength: 50
+  },
+  icono: {
+    type: String,
+    default: ''
+  },
+  propietarioId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Usuario',
+    required: true
+  },
+  fechaCreacion: {
+    type: Date,
+    default: Date.now
+  }
+});
+
+// Modelo de canales
+const canalSchema = new mongoose.Schema({
+  servidorId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Servidor',
+    required: true
+  },
+  nombre: {
+    type: String,
+    required: true,
+    trim: true,
+    maxlength: 50
+  },
+  tipo: {
+    type: String,
+    enum: ['texto', 'voz'],
+    default: 'texto'
+  },
+  fechaCreacion: {
+    type: Date,
+    default: Date.now
+  }
+});
+
+// Modelo de miembros
+const miembroSchema = new mongoose.Schema({
+  usuarioId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Usuario',
+    required: true
+  },
+  servidorId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Servidor',
+    required: true
+  },
+  rol: {
+    type: String,
+    enum: ['propietario', 'administrador', 'miembro'],
+    default: 'miembro'
+  },
+  fechaIngreso: {
+    type: Date,
+    default: Date.now
+  }
+});
+
+// Índices de la base de datos
+miembroSchema.index(
+  { usuarioId: 1, servidorId: 1 },
+  { unique: true }
+);
+
+canalSchema.index(
+  { servidorId: 1, nombre: 1 },
+  { unique: true }
+);
+
+mensajeSchema.index({ canalId: 1, fecha: -1 });
+
+// Crear los modelos
 const Usuario = mongoose.model('Usuario', usuarioSchema);
 const Mensaje = mongoose.model('Mensaje', mensajeSchema);
+const Servidor = mongoose.model('Servidor', servidorSchema);
+const Canal = mongoose.model('Canal', canalSchema);
+const Miembro = mongoose.model('Miembro', miembroSchema);
+
 
 // Función para verificar formato y comprobar que el dominio de correo exista realmente
 async function validarCorreoReal(email) {
@@ -163,6 +264,7 @@ app.post('/api/login', async (req, res) => {
       bio: usuario.bio || ''
     });
   } catch (error) {
+    console.error('Error al iniciar sesión:', error);
     res.status(500).json({ error: 'Error al iniciar sesión.' });
   }
 });
