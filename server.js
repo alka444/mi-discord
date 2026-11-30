@@ -164,19 +164,48 @@ async function validarCorreoReal(email) {
 }
 
 // Middleware para verificar el token en rutas HTTP
-function verificarToken(req, res, next) {
+
+async function verificarToken(req, res, next) {
   const authHeader = req.headers.authorization;
   const token = authHeader && authHeader.split(' ')[1];
-  if (!token) return res.status(401).json({ error: 'No autorizado' });
+
+  if (!token) {
+    return res.status(401).json({ error: 'No autorizado' });
+  }
+
+  let datos;
 
   try {
-    const datos = jwt.verify(token, JWT_SECRET);
-    req.username = datos.username;
+    datos = jwt.verify(token, JWT_SECRET);
+  } catch (error) {
+    return res.status(401).json({
+      error: 'Sesión inválida o expirada'
+    });
+  }
+
+  try {
+    const usuario = await Usuario.findOne({
+      username: datos.username
+    }).select('_id username');
+
+    if (!usuario) {
+      return res.status(401).json({
+        error: 'El usuario no existe'
+      });
+    }
+
+    req.username = usuario.username;
+    req.usuarioId = usuario._id;
+
     next();
-  } catch (err) {
-    res.status(401).json({ error: 'Sesión inválida o expirada' });
+  } catch (error) {
+    console.error('Error verificando usuario:', error);
+    res.status(500).json({
+      error: 'Error al verificar la sesión'
+    });
   }
 }
+
 
 // 3. Ruta para CREAR CUENTA (Correo + Usuario + Contraseña)
 app.post('/api/register', async (req, res) => {
@@ -328,6 +357,141 @@ app.get('/api/users/:username', verificarToken, async (req, res) => {
     res.status(500).json({ error: 'Error al obtener perfil.' });
   }
 });
+
+
+// ==========================================
+// API DE SERVIDORES
+// ==========================================
+
+// Crear un servidor
+app.post('/api/servers', verificarToken, async (req, res) => {
+  const nombre = typeof req.body?.nombre === 'string'
+    ? req.body.nombre.trim()
+    : '';
+
+  if (nombre.length < 2 || nombre.length > 50) {
+    return res.status(400).json({
+      error: 'El nombre debe tener entre 2 y 50 caracteres.'
+    });
+  }
+
+  const sesion = await mongoose.startSession();
+
+  try {
+    let nuevoServidor;
+    let canalGeneral;
+
+    await sesion.withTransaction(async () => {
+
+      // 1. Crear el servidor
+      nuevoServidor = new Servidor({
+        nombre,
+        propietarioId: req.usuarioId
+      });
+
+      await nuevoServidor.save({ session: sesion });
+
+      // 2. Crear el canal general
+      canalGeneral = new Canal({
+        servidorId: nuevoServidor._id,
+        nombre: 'general',
+        tipo: 'texto'
+      });
+
+      await canalGeneral.save({ session: sesion });
+
+      // 3. Registrar al propietario como miembro
+      const nuevoMiembro = new Miembro({
+        usuarioId: req.usuarioId,
+        servidorId: nuevoServidor._id,
+        rol: 'propietario'
+      });
+
+      await nuevoMiembro.save({ session: sesion });
+    });
+
+    res.status(201).json({
+      servidor: nuevoServidor,
+      canal: canalGeneral
+    });
+
+  } catch (error) {
+    console.error('Error al crear servidor:', error);
+
+    res.status(500).json({
+      error: 'No se pudo crear el servidor.'
+    });
+
+  } finally {
+    await sesion.endSession();
+  }
+});
+
+
+// Obtener los servidores del usuario
+app.get('/api/servers', verificarToken, async (req, res) => {
+  try {
+    const membresias = await Miembro.find({
+      usuarioId: req.usuarioId
+    }).populate('servidorId');
+
+    const servidores = membresias
+      .filter(miembro => miembro.servidorId)
+      .map(miembro => ({
+        ...miembro.servidorId.toObject(),
+        rol: miembro.rol
+      }));
+
+    res.json(servidores);
+
+  } catch (error) {
+    console.error('Error al obtener servidores:', error);
+
+    res.status(500).json({
+      error: 'No se pudieron obtener los servidores.'
+    });
+  }
+});
+
+
+// Obtener los canales de un servidor
+app.get('/api/servers/:id/channels', verificarToken, async (req, res) => {
+  try {
+    const servidorId = req.params.id;
+
+    if (!mongoose.isObjectIdOrHexString(servidorId)) {
+      return res.status(400).json({
+        error: 'Identificador de servidor inválido.'
+      });
+    }
+
+    // Comprobar que el usuario pertenece al servidor
+    const membresia = await Miembro.findOne({
+      usuarioId: req.usuarioId,
+      servidorId
+    });
+
+    if (!membresia) {
+      return res.status(403).json({
+        error: 'No tienes acceso a este servidor.'
+      });
+    }
+
+    const canales = await Canal.find({
+      servidorId
+    }).sort({ fechaCreacion: 1 });
+
+    res.json(canales);
+
+  } catch (error) {
+    console.error('Error al obtener canales:', error);
+
+    res.status(500).json({
+      error: 'No se pudieron obtener los canales.'
+    });
+  }
+});
+
 
 // 7. Middleware de Socket.io
 io.use((socket, next) => {
